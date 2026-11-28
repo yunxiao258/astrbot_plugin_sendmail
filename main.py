@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """AstrBot 邮件发送助手插件：管理员按命令发送邮件。
 
 功能：
@@ -30,10 +29,9 @@ from email.mime.text import MIMEText
 from email.utils import formataddr, formatdate
 
 import httpx
-
 from astrbot.api import AstrBotConfig, llm_tool, logger
 from astrbot.api.all import MessageChain
-from astrbot.api.event import filter, AstrMessageEvent
+from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.message_components import Plain
 from astrbot.api.star import Context, Star, StarTools
 
@@ -55,7 +53,7 @@ try:
 except ImportError:
     from hub_bridge import HUB_PROTOCOL_VERSION, emit_hub_event
 
-PLUGIN_VERSION = "1.6.1"
+PLUGIN_VERSION = "1.6.2"
 
 # 邮件服务商预设：provider -> (host, port, ssl)
 SMTP_PRESETS = {
@@ -67,15 +65,17 @@ SMTP_PRESETS = {
 # 收件人分隔符：逗号/分号（中英文）
 RECIPIENT_SPLIT_RE = re.compile(r"[,，;；]+")
 # 附件参数：--附件=<v> 或 -a=<v>
-ATTACH_PARAM_RE = re.compile(r"(?:--附件|-a)\s*=\s*([^\s]+)", re.I)
+ATTACH_PARAM_RE = re.compile(r"(?:--附件|-a)\s*=\s*([^\s]+)", re.IGNORECASE)
 # 简单邮箱格式校验
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$")
 # 是否包含 HTML 标签
 HTML_TAG_RE = re.compile(r"<[a-zA-Z/][^>]*>")
 # URL 识别
-URL_RE = re.compile(r"^https?://", re.I)
+URL_RE = re.compile(r"^https?://", re.IGNORECASE)
 # 子命令识别（rule/summary/template/send），负向断言避免误吞 send@qq.com 这类普通收件人
-SUBCOMMAND_RE = re.compile(r"^(rule|summary|template|send)(?![@\w-])(?:\s+(.*))?$", re.I | re.S)
+SUBCOMMAND_RE = re.compile(
+    r"^(rule|summary|template|send)(?![@\w-])(?:\s+(.*))?$", re.IGNORECASE | re.DOTALL
+)
 
 HELP_TEXT = (
     "📧 邮件发送助手用法（仅管理员）\n"
@@ -161,7 +161,9 @@ class SendMailPlugin(Star):
             self._data_dir = os.path.abspath(str(StarTools.get_data_dir(PLUGIN_NAME)))
         except Exception:
             self._data_dir = os.path.join(
-                os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                os.path.dirname(
+                    os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+                ),
                 "plugin_data",
                 PLUGIN_NAME,
             )
@@ -172,10 +174,16 @@ class SendMailPlugin(Star):
             "plugin_data",
             PLUGIN_NAME,
         )
-        if os.path.isdir(_legacy_dir) and os.path.abspath(_legacy_dir) != self._data_dir:
+        if (
+            os.path.isdir(_legacy_dir)
+            and os.path.abspath(_legacy_dir) != self._data_dir
+        ):
             try:
                 for _fn in os.listdir(_legacy_dir):
-                    _sp, _dp = os.path.join(_legacy_dir, _fn), os.path.join(self._data_dir, _fn)
+                    _sp, _dp = (
+                        os.path.join(_legacy_dir, _fn),
+                        os.path.join(self._data_dir, _fn),
+                    )
                     if os.path.isfile(_sp) and not os.path.exists(_dp):
                         shutil.copy2(_sp, _dp)
             except Exception:
@@ -332,11 +340,15 @@ class SendMailPlugin(Star):
     ) -> MIMEMultipart:
         """构建邮件 MIME（正文 + 附件）。URL 附件以占位 part 标记，发送线程内下载替换。"""
         sender = str(self.config.get("smtp_user", "")).strip()
-        from_name = str(self.config.get("mail_from_name", "AstrBot")).strip() or "AstrBot"
+        from_name = (
+            str(self.config.get("mail_from_name", "AstrBot")).strip() or "AstrBot"
+        )
         msg = MIMEMultipart()
         msg["From"] = formataddr((str(Header(from_name, "utf-8")), sender))
         msg["To"] = ", ".join(recipients)
-        msg["Subject"] = Header(subject or f"来自机器人 {time.strftime('%Y-%m-%d %H:%M')}", "utf-8")
+        msg["Subject"] = Header(
+            subject or f"来自机器人 {time.strftime('%Y-%m-%d %H:%M')}", "utf-8"
+        )
         msg["Date"] = formatdate(localtime=True)
 
         if self._bool_cfg("mail_html", True):
@@ -375,7 +387,11 @@ class SendMailPlugin(Star):
         if not host:
             logger.warning("smtp_provider=custom 但未配置 smtp_host，回退 QQ 邮箱")
             return SMTP_PRESETS["qq"]
-        return host, max(1, self._int_cfg("smtp_port", 465)), self._bool_cfg("smtp_ssl", True)
+        return (
+            host,
+            max(1, self._int_cfg("smtp_port", 465)),
+            self._bool_cfg("smtp_ssl", True),
+        )
 
     def _send_sync(self, msg: MIMEMultipart, max_mb: int) -> list[str]:
         """同步发送邮件（smtplib/httpx 均为同步库，由调用方放入线程）；返回下载失败的附件名列表"""
@@ -396,7 +412,9 @@ class SendMailPlugin(Star):
                         data = resp.content
                         if len(data) > max_mb * 1024 * 1024:
                             failed.append(f"{sub.name}(超过 {max_mb}MB)")
-                            payload[i] = _file_part(sub.name, "(附件超过大小限制，未下载)".encode())
+                            payload[i] = _file_part(
+                                sub.name, "(附件超过大小限制，未下载)".encode()
+                            )
                             continue
                         payload[i] = _file_part(sub.name, data)
                     except Exception as e:
@@ -412,7 +430,9 @@ class SendMailPlugin(Star):
             server.starttls()
         try:
             server.login(user, auth)
-            server.sendmail(user, [r.strip() for r in msg["To"].split(",")], msg.as_string())
+            server.sendmail(
+                user, [r.strip() for r in msg["To"].split(",")], msg.as_string()
+            )
         finally:
             try:
                 server.quit()
@@ -553,7 +573,9 @@ class SendMailPlugin(Star):
             out = (proc.stdout or "").strip()
             err = (proc.stderr or "").strip()
             if proc.returncode != 0:
-                raise RuntimeError(f"❌ Agent Mail CLI 发送失败: {err or out or f'exit {proc.returncode}'}")
+                raise RuntimeError(
+                    f"❌ Agent Mail CLI 发送失败: {err or out or f'exit {proc.returncode}'}"
+                )
 
             # 3) 解析 JSON 结果
             try:
@@ -561,7 +583,9 @@ class SendMailPlugin(Star):
             except json.JSONDecodeError:
                 if "ok" in out or "成功" in out:
                     return failed
-                raise RuntimeError(f"❌ Agent Mail CLI 返回异常: {out or err or '无输出'}")
+                raise RuntimeError(
+                    f"❌ Agent Mail CLI 返回异常: {out or err or '无输出'}"
+                )
             if not data.get("ok", True):
                 raise RuntimeError(
                     f"❌ Agent Mail CLI 发送失败: {data.get('message') or data.get('error') or data}"
@@ -584,11 +608,15 @@ class SendMailPlugin(Star):
         out = (proc.stdout or "").strip()
         err = (proc.stderr or "").strip()
         if proc.returncode != 0:
-            raise RuntimeError(f"❌ Agent Mail CLI 执行失败: {err or out or f'exit {proc.returncode}'}")
+            raise RuntimeError(
+                f"❌ Agent Mail CLI 执行失败: {err or out or f'exit {proc.returncode}'}"
+            )
         try:
             data = json.loads(out)
         except json.JSONDecodeError:
-            raise RuntimeError(f"❌ Agent Mail CLI 返回异常: {out[:200] or err[:200] or '无输出'}")
+            raise RuntimeError(
+                f"❌ Agent Mail CLI 返回异常: {out[:200] or err[:200] or '无输出'}"
+            )
         if not data.get("ok", True):
             raise RuntimeError(
                 f"❌ Agent Mail CLI 执行失败: {data.get('message') or data.get('error') or data}"
@@ -618,7 +646,9 @@ class SendMailPlugin(Star):
             return self._send_text(event, "❌ 仅管理员可使用邮件发送功能。")
 
         args = (getattr(event, "message_str", "") or "").strip()
-        args = re.sub(r"^[\\/／]?\s*(邮件|发邮件|mail)\s*", "", args, flags=re.I).strip()
+        args = re.sub(
+            r"^[\\/／]?\s*(邮件|发邮件|mail)\s*", "", args, flags=re.IGNORECASE
+        ).strip()
         if not args or args in ("帮助", "help", "Help", "HELP"):
             return self._send_text(event, HELP_TEXT)
 
@@ -633,7 +663,9 @@ class SendMailPlugin(Star):
             if name == "template":
                 return self._send_text(event, self._cmd_template(rest))
             if name == "send":
-                return self._send_text(event, await self._cmd_template_send(event, rest))
+                return self._send_text(
+                    event, await self._cmd_template_send(event, rest)
+                )
 
         attachments_spec, rest = self._extract_attachments(args)
         recipients_raw, subject, body = self._split_fields(rest)
@@ -650,7 +682,9 @@ class SendMailPlugin(Star):
                 "❌ 正文为空。用法: /邮件 收件人 | 主题 | 正文（正文允许包含 |）",
             )
 
-        msg = await self._dispatch_send(event, recipients, subject, body, attachments_spec)
+        msg = await self._dispatch_send(
+            event, recipients, subject, body, attachments_spec
+        )
         return self._send_text(event, msg)
 
     async def _dispatch_send(
@@ -671,7 +705,9 @@ class SendMailPlugin(Star):
         interval = max(1, self._int_cfg("send_interval", 30))
         wait = interval - (time.time() - self._last_send_at)
         if wait > 0:
-            return f"⏳ 发送太频繁，请 {int(wait)} 秒后再试（send_interval={interval}s）。"
+            return (
+                f"⏳ 发送太频繁，请 {int(wait)} 秒后再试（send_interval={interval}s）。"
+            )
         if self._send_lock:
             return "⏳ 正在发送上一封邮件，请稍候。"
 
@@ -694,7 +730,12 @@ class SendMailPlugin(Star):
             if channel == "agently":
                 max_mb = min(max_mb, max(1, self._int_cfg("agently_attach_max_mb", 20)))
                 failed = await asyncio.to_thread(
-                    self._send_agently_sync, recipients, subject, body, attachments, max_mb
+                    self._send_agently_sync,
+                    recipients,
+                    subject,
+                    body,
+                    attachments,
+                    max_mb,
                 )
             else:
                 try:
@@ -713,18 +754,20 @@ class SendMailPlugin(Star):
             self._send_lock = False
             self._last_send_at = time.time()
 
-        self._append_history({
-            "time": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "to": recipients,
-            "subject": subject,
-            "from": (
-                str(self.config.get("smtp_user", "")).strip()
-                if channel == "smtp"
-                else "agently-cli"
-            ),
-            "channel": channel,
-            "attachments": [a[1] for a in attachments],
-        })
+        self._append_history(
+            {
+                "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "to": recipients,
+                "subject": subject,
+                "from": (
+                    str(self.config.get("smtp_user", "")).strip()
+                    if channel == "smtp"
+                    else "agently-cli"
+                ),
+                "channel": channel,
+                "attachments": [a[1] for a in attachments],
+            }
+        )
 
         lines = [f"✅ 邮件已发送到 {', '.join(recipients)}（共 {len(recipients)} 封）"]
         if truncated:
@@ -733,7 +776,12 @@ class SendMailPlugin(Star):
             lines.append(f"⚠️ 附件无效已忽略: {', '.join(attach_failed)}")
         if failed:
             lines.append(f"⚠️ 以下附件下载失败: {', '.join(failed)}")
-        emit_hub_event("astrbot_plugin_sendmail", "sendmail.sent", {"recipients": recipients, "subject": subject}, self.context)
+        emit_hub_event(
+            "astrbot_plugin_sendmail",
+            "sendmail.sent",
+            {"recipients": recipients, "subject": subject},
+            self.context,
+        )
         return "\n".join(lines)
 
     @llm_tool(name="send_mail")
@@ -758,7 +806,11 @@ class SendMailPlugin(Star):
         recipients = self._parse_recipients(to)
         if not recipients:
             return "❌ 收件人无效，请提供有效的邮箱地址。"
-        specs = [a.strip() for a in attachments.split(",") if a.strip()] if attachments else []
+        specs = (
+            [a.strip() for a in attachments.split(",") if a.strip()]
+            if attachments
+            else []
+        )
         return await self._dispatch_send(event, recipients, subject, body, specs)
 
     @llm_tool(name="read_mail")
@@ -855,7 +907,9 @@ class SendMailPlugin(Star):
 
     def _next_summary_at(self, now: datetime.datetime) -> datetime.datetime:
         """计算下一次定时摘要推送的触发时间（基于配置的调度模式与时间）"""
-        mode = str(self.config.get("summary_schedule_mode", "daily") or "").strip().lower()
+        mode = (
+            str(self.config.get("summary_schedule_mode", "daily") or "").strip().lower()
+        )
         if mode != "weekly":
             mode = "daily"
         t = str(self.config.get("summary_schedule_time", "09:00") or "09:00").strip()
@@ -916,7 +970,9 @@ class SendMailPlugin(Star):
 
     async def _check_new_mails(self) -> None:
         """检查收件箱新邮件（按 message_id 去重），推送到配置目标会话；并按转发规则自动转发"""
-        targets = self._parse_targets(str(self.config.get("auto_summary_targets", "") or ""))
+        targets = self._parse_targets(
+            str(self.config.get("auto_summary_targets", "") or "")
+        )
         if not targets:
             # 未配置目标会话：每 10 分钟最多提醒一次，避免日志刷屏
             if time.time() - self._last_targets_warn >= 600:
@@ -956,15 +1012,15 @@ class SendMailPlugin(Star):
             except Exception as e:
                 logger.error(f"【sendmail】推送到 {target} 失败: {e}")
         if ok_targets == 0:
-            logger.warning(
-                "【sendmail】全部推送目标发送失败，不标记已读，下一轮将重试"
-            )
+            logger.warning("【sendmail】全部推送目标发送失败，不标记已读，下一轮将重试")
             return
         # 仅标记实际推送的邮件，避免积压超过上限的部分被静默丢弃
         seen = self._load_seen_ids()
         seen.update(it.get("message_id") for it in new_items)
         self._save_seen_ids(seen)
-        logger.info(f"【sendmail】已推送 {len(new_items)} 封新邮件总结到 {len(targets)} 个会话")
+        logger.info(
+            f"【sendmail】已推送 {len(new_items)} 封新邮件总结到 {len(targets)} 个会话"
+        )
 
     async def _fetch_new_items(self) -> tuple[str, list[dict]]:
         """读取收件箱并按 seen 机制（message_id）去重。
@@ -993,10 +1049,16 @@ class SendMailPlugin(Star):
         if not seen:
             # 首次运行：只记录基线，不推送历史邮件
             self._save_seen_ids(current_ids)
-            logger.info(f"【sendmail】已建立邮件基线（{len(current_ids)} 封），后续新邮件将推送")
+            logger.info(
+                f"【sendmail】已建立邮件基线（{len(current_ids)} 封），后续新邮件将推送"
+            )
             return "baseline", []
 
-        new_items = [it for it in items if it.get("message_id") and it.get("message_id") not in seen]
+        new_items = [
+            it
+            for it in items
+            if it.get("message_id") and it.get("message_id") not in seen
+        ]
         if not new_items:
             return "empty", []
         return "ok", new_items
@@ -1006,7 +1068,8 @@ class SendMailPlugin(Star):
     async def _try_forward_mails(self, new_items: list[dict]) -> None:
         """按转发规则逐条匹配新邮件，命中则用 SMTP 自动转发（失败仅记日志，不阻塞主流程）"""
         rules = [
-            r for r in self._rules
+            r
+            for r in self._rules
             if r.get("enabled", True) and (r.get("action_to") or "").strip()
         ]
         if not rules:
@@ -1093,7 +1156,11 @@ class SendMailPlugin(Star):
             with open(self._rules_path, encoding="utf-8") as f:
                 data = json.load(f)
             rules = data.get("rules") if isinstance(data, dict) else data
-            return [r for r in rules if isinstance(r, dict)] if isinstance(rules, list) else []
+            return (
+                [r for r in rules if isinstance(r, dict)]
+                if isinstance(rules, list)
+                else []
+            )
         except (FileNotFoundError, json.JSONDecodeError, OSError):
             return []
 
@@ -1149,11 +1216,13 @@ class SendMailPlugin(Star):
         self._rules.append(rule)
         self._save_rules()
         conds = "、".join(
-            c for c in (
+            c
+            for c in (
                 f"发件人包含「{from_contains}」" if from_contains else "",
                 f"主题包含「{subject_contains}」" if subject_contains else "",
                 f"收件箱「{folder}」" if folder else "",
-            ) if c
+            )
+            if c
         )
         return f"✅ 转发规则已添加（ID: {rule['id']}）\n条件: {conds}\n动作: 转发到 {to}\n「/邮件 rule list」查看全部规则。"
 
@@ -1210,7 +1279,9 @@ class SendMailPlugin(Star):
 
         status, new_items = await self._fetch_new_items()
         if status == "error":
-            return "❌ 读取收件箱失败，请检查 agently-cli 安装与授权（详情见后台日志）。"
+            return (
+                "❌ 读取收件箱失败，请检查 agently-cli 安装与授权（详情见后台日志）。"
+            )
         if status != "ok" or not new_items:
             return "📭 没有新邮件，跳过摘要推送。"
 
@@ -1227,7 +1298,9 @@ class SendMailPlugin(Star):
             except Exception as e:
                 logger.error(f"【sendmail】摘要推送到 {target} 失败: {e}")
         if ok_targets == 0:
-            logger.warning("【sendmail】全部摘要推送目标发送失败，未标记已读，下一轮将重试")
+            logger.warning(
+                "【sendmail】全部摘要推送目标发送失败，未标记已读，下一轮将重试"
+            )
             return "❌ 全部推送目标发送失败，本次未标记已读（下轮自动重试）。"
 
         seen = self._load_seen_ids()
@@ -1287,17 +1360,23 @@ class SendMailPlugin(Star):
             "占位符: " + "、".join(f"{{{p}}}" for p in (tpl.get("placeholders") or [])),
         ]
         lines.append(
-            "示例: /邮件 send " + name + " a@b.com "
+            "示例: /邮件 send "
+            + name
+            + " a@b.com "
             + " ".join(f"{p}=值" for p in (tpl.get("placeholders") or [])[:3])
         )
         return "\n".join(lines)
 
     async def _cmd_template_send(self, event: AstrMessageEvent, rest: str) -> str:
         """模板快捷发送：mail send <模板名> <收件人> [占位符=值 ...]（走 _dispatch_send 链路）"""
-        m = re.match(r"^(\S+)\s+(\S+)(?:\s+(.*))?$", rest or "", re.S)
+        m = re.match(r"^(\S+)\s+(\S+)(?:\s+(.*))?$", rest or "", re.DOTALL)
         if not m:
             return TEMPLATE_HELP
-        name, recipients_raw, kv_raw = m.group(1).strip(), m.group(2).strip(), (m.group(3) or "").strip()
+        name, recipients_raw, kv_raw = (
+            m.group(1).strip(),
+            m.group(2).strip(),
+            (m.group(3) or "").strip(),
+        )
         tpl = MAIL_TEMPLATES.get(name)
         if not tpl:
             return (
@@ -1336,7 +1415,9 @@ class SendMailPlugin(Star):
             )
             created = (it.get("created_at") or "")[:16].replace("T", " ")
             snippet = (it.get("snippet") or "").strip()
-            detail.append(f"【{i}】{subject}\n   发件人: {frm}  时间: {created}\n   摘要: {snippet or '（无摘要）'}")
+            detail.append(
+                f"【{i}】{subject}\n   发件人: {frm}  时间: {created}\n   摘要: {snippet or '（无摘要）'}"
+            )
 
         if self._bool_cfg("auto_summary_llm", True):
             try:
@@ -1357,12 +1438,13 @@ class SendMailPlugin(Star):
             raise RuntimeError("未找到可用的 LLM provider")
         prompt = (
             "你是邮件助手。请将下面的新邮件内容总结成一段简洁的中文总结"
-            "（要点式亦可），不要遗漏发件人与主题信息：\n\n"
-            + "\n".join(detail)
+            "（要点式亦可），不要遗漏发件人与主题信息：\n\n" + "\n".join(detail)
         )
         resp = await asyncio.wait_for(prov.text_chat(prompt=prompt), timeout=60)
         chain = getattr(resp, "result_chain", None)
-        text = "".join(getattr(c, "text", "") for c in (chain.chain if chain else [])).strip()
+        text = "".join(
+            getattr(c, "text", "") for c in (chain.chain if chain else [])
+        ).strip()
         if getattr(resp, "role", "") == "err":
             raise RuntimeError(text or "LLM 返回错误")
         return text
@@ -1371,7 +1453,11 @@ class SendMailPlugin(Star):
         return {
             "version": PLUGIN_VERSION,
             "status": "online",
-            "metrics": {"发送记录": len(self._history), "转发规则": len(self._rules), "发信通道": str(self.config.get("send_channel", "smtp"))},
+            "metrics": {
+                "发送记录": len(self._history),
+                "转发规则": len(self._rules),
+                "发信通道": str(self.config.get("send_channel", "smtp")),
+            },
             "actions": ["get_history", "send_mail"],
         }
 
@@ -1387,13 +1473,26 @@ class SendMailPlugin(Star):
             recipients = self._parse_recipients(to)
             if not recipients or not subject or not body:
                 return {"ok": False, "error": "缺少有效收件人 / 主题 / 正文"}
+
             class _HubEvt:
-                def is_admin(self): return True
-                def get_sender_id(self): return "hub"
-                def get_sender_name(self): return "PluginHub"
-            res_txt = await self._dispatch_send(_HubEvt(), recipients, subject, body, [])
+                def is_admin(self):
+                    return True
+
+                def get_sender_id(self):
+                    return "hub"
+
+                def get_sender_name(self):
+                    return "PluginHub"
+
+            res_txt = await self._dispatch_send(
+                _HubEvt(), recipients, subject, body, []
+            )
             ok = str(res_txt).startswith("✅")
-            return {"ok": ok, "data": {"message": res_txt}, "error": "" if ok else res_txt}
+            return {
+                "ok": ok,
+                "data": {"message": res_txt},
+                "error": "" if ok else res_txt,
+            }
         return {"ok": False, "error": f"不支持的动作：{action}"}
 
 

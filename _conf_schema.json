@@ -32,7 +32,8 @@
   "smtp_auth_code": {
     "description": "SMTP 授权码（QQ/163 需在邮箱设置中开启 SMTP 并生成授权码，非登录密码）",
     "type": "string",
-    "default": ""
+    "default": "",
+    "secret": true
   },
   "mail_from_name": {
     "description": "发件人显示名称",

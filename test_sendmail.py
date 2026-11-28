@@ -1,5 +1,5 @@
-# -*- coding: utf-8 -*-
 """sendmail 插件单元测试：命令解析、MIME 构建、发送流程、权限与频率限制"""
+
 import asyncio
 import datetime
 import json
@@ -9,7 +9,6 @@ import sys
 import tempfile
 import time
 import unittest
-from types import SimpleNamespace
 from unittest import mock
 
 from astrbot.api.all import MessageChain
@@ -20,15 +19,15 @@ _PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(_PLUGIN_DIR))
 sys.path.insert(0, _PLUGIN_DIR)
 
+from astrbot_plugin_sendmail.mail_templates import render_text  # noqa: E402
 from astrbot_plugin_sendmail.main import (  # noqa: E402
     MAIL_TEMPLATES,
     SMTP_PRESETS,
     SendMailPlugin,
-    _UrlPlaceholder,
     _to_html,
+    _UrlPlaceholder,
     render_template,
 )
-from astrbot_plugin_sendmail.mail_templates import render_text  # noqa: E402
 
 
 class FakeEvent:
@@ -117,10 +116,12 @@ def make_plugin(**overrides):
     p = SendMailPlugin(None, cfg)
     p._last_send_at = 0.0
     p._history = []  # 隔离真实发送日志，避免测试间状态泄漏
+
     # 历史记录仅内存，不写真实 plugin_data
     def append_mem(record):
         p._history.append(record)
         p._history = p._history[-50:]
+
     p._append_history = append_mem
     return p
 
@@ -133,7 +134,9 @@ class FakeContext:
         self.provider = None
 
     async def send_message(self, session, chain):
-        self.sent.append((session, "".join(getattr(c, "text", "") for c in chain.chain)))
+        self.sent.append(
+            (session, "".join(getattr(c, "text", "") for c in chain.chain))
+        )
         return True
 
     def get_using_provider(self, umo=None):
@@ -150,15 +153,20 @@ class FakeProvider:
     async def text_chat(self, prompt=None, **kwargs):
         if self.err:
             raise RuntimeError("LLM 不可用")
-        return LLMResponse(role="assistant", result_chain=MessageChain([Plain(self.result)]))
+        return LLMResponse(
+            role="assistant", result_chain=MessageChain([Plain(self.result)])
+        )
 
 
 # ==================== 解析 ====================
 
+
 class TestParse(unittest.TestCase):
     def test_split_fields_three(self):
         p = make_plugin()
-        self.assertEqual(p._split_fields("a@b.com | 主题 | 正文"), ("a@b.com", "主题", "正文"))
+        self.assertEqual(
+            p._split_fields("a@b.com | 主题 | 正文"), ("a@b.com", "主题", "正文")
+        )
 
     def test_split_fields_body_contains_pipe(self):
         p = make_plugin()
@@ -177,7 +185,9 @@ class TestParse(unittest.TestCase):
 
     def test_extract_attachments(self):
         p = make_plugin()
-        files, rest = p._extract_attachments("a@b.com | 主题 | 正文 --附件=https://x.com/a.pdf,/tmp/b.zip")
+        files, rest = p._extract_attachments(
+            "a@b.com | 主题 | 正文 --附件=https://x.com/a.pdf,/tmp/b.zip"
+        )
         self.assertEqual(files, ["https://x.com/a.pdf", "/tmp/b.zip"])
         self.assertEqual(rest, "a@b.com | 主题 | 正文")
 
@@ -213,16 +223,28 @@ class TestParse(unittest.TestCase):
             self.assertEqual(p._classify_attachment(path), ("file", path))
         finally:
             os.unlink(path)
-        self.assertEqual(p._classify_attachment("/no/such/file.zip"), ("invalid", "/no/such/file.zip"))
+        self.assertEqual(
+            p._classify_attachment("/no/such/file.zip"),
+            ("invalid", "/no/such/file.zip"),
+        )
 
     def test_filename_from_url(self):
-        self.assertEqual(SendMailPlugin._filename_from_url("https://x.com/report.pdf"), "report.pdf")
-        self.assertEqual(SendMailPlugin._filename_from_url("https://x.com/a%20b.txt"), "a b.txt")
-        self.assertEqual(SendMailPlugin._filename_from_url("https://x.com/"), "attachment.bin")
-        self.assertEqual(SendMailPlugin._filename_from_url("https://x.com/dl?id=1"), "attachment.bin")
+        self.assertEqual(
+            SendMailPlugin._filename_from_url("https://x.com/report.pdf"), "report.pdf"
+        )
+        self.assertEqual(
+            SendMailPlugin._filename_from_url("https://x.com/a%20b.txt"), "a b.txt"
+        )
+        self.assertEqual(
+            SendMailPlugin._filename_from_url("https://x.com/"), "attachment.bin"
+        )
+        self.assertEqual(
+            SendMailPlugin._filename_from_url("https://x.com/dl?id=1"), "attachment.bin"
+        )
 
 
 # ==================== HTML 转换 ====================
+
 
 class TestToHtml(unittest.TestCase):
     def test_plain_text_escaped(self):
@@ -237,6 +259,7 @@ class TestToHtml(unittest.TestCase):
 
 
 # ==================== MIME 构建 ====================
+
 
 class TestBuildMime(unittest.TestCase):
     def test_html_body(self):
@@ -281,6 +304,7 @@ class TestBuildMime(unittest.TestCase):
 
 # ==================== 发送 ====================
 
+
 class TestSendSync(unittest.TestCase):
     def test_send_success_with_url_attachment(self):
         p = make_plugin()
@@ -288,9 +312,13 @@ class TestSendSync(unittest.TestCase):
             ["a@b.com", "c@d.com"], "主题", "正文", [("url", "https://x.com/r.pdf")]
         )
         FakeSMTP.instances = []
-        with mock.patch("astrbot_plugin_sendmail.main.smtplib.SMTP_SSL", FakeSMTP), \
-             mock.patch("astrbot_plugin_sendmail.main.httpx.Client",
-                        lambda **k: FakeClient(b"PDFBYTES")):
+        with (
+            mock.patch("astrbot_plugin_sendmail.main.smtplib.SMTP_SSL", FakeSMTP),
+            mock.patch(
+                "astrbot_plugin_sendmail.main.httpx.Client",
+                lambda **k: FakeClient(b"PDFBYTES"),
+            ),
+        ):
             failed = p._send_sync(msg, 10)
         self.assertEqual(failed, [])
         inst = FakeSMTP.instances[0]
@@ -310,11 +338,17 @@ class TestSendSync(unittest.TestCase):
 
     def test_send_download_failure_fallback(self):
         p = make_plugin()
-        msg = p._build_mime(["a@b.com"], "主题", "正文", [("url", "https://x.com/r.pdf")])
+        msg = p._build_mime(
+            ["a@b.com"], "主题", "正文", [("url", "https://x.com/r.pdf")]
+        )
         FakeSMTP.instances = []
-        with mock.patch("astrbot_plugin_sendmail.main.smtplib.SMTP_SSL", FakeSMTP), \
-             mock.patch("astrbot_plugin_sendmail.main.httpx.Client",
-                        lambda **k: FakeClient(b"", raise_on={"https://x.com/r.pdf"})):
+        with (
+            mock.patch("astrbot_plugin_sendmail.main.smtplib.SMTP_SSL", FakeSMTP),
+            mock.patch(
+                "astrbot_plugin_sendmail.main.httpx.Client",
+                lambda **k: FakeClient(b"", raise_on={"https://x.com/r.pdf"}),
+            ),
+        ):
             failed = p._send_sync(msg, 10)
         self.assertEqual(failed, ["r.pdf"])
         # 发送流程不被附件失败阻断，降级内容占位
@@ -324,11 +358,17 @@ class TestSendSync(unittest.TestCase):
 
     def test_send_attachment_too_large(self):
         p = make_plugin(attach_max_mb=1)
-        msg = p._build_mime(["a@b.com"], "主题", "正文", [("url", "https://x.com/big.pdf")])
+        msg = p._build_mime(
+            ["a@b.com"], "主题", "正文", [("url", "https://x.com/big.pdf")]
+        )
         FakeSMTP.instances = []
-        with mock.patch("astrbot_plugin_sendmail.main.smtplib.SMTP_SSL", FakeSMTP), \
-             mock.patch("astrbot_plugin_sendmail.main.httpx.Client",
-                        lambda **k: FakeClient(b"X" * (2 * 1024 * 1024))):
+        with (
+            mock.patch("astrbot_plugin_sendmail.main.smtplib.SMTP_SSL", FakeSMTP),
+            mock.patch(
+                "astrbot_plugin_sendmail.main.httpx.Client",
+                lambda **k: FakeClient(b"X" * (2 * 1024 * 1024)),
+            ),
+        ):
             failed = p._send_sync(msg, 1)
         self.assertIn("big.pdf", failed[0])
 
@@ -341,7 +381,12 @@ class TestSendSync(unittest.TestCase):
         self.assertEqual(p._smtp_settings(), SMTP_PRESETS["gmail"])
 
     def test_smtp_settings_custom_and_fallback(self):
-        p = make_plugin(smtp_provider="custom", smtp_host="mail.example.com", smtp_port=587, smtp_ssl=False)
+        p = make_plugin(
+            smtp_provider="custom",
+            smtp_host="mail.example.com",
+            smtp_port=587,
+            smtp_ssl=False,
+        )
         self.assertEqual(p._smtp_settings(), ("mail.example.com", 587, False))
         p = make_plugin(smtp_provider="custom", smtp_host="")
         self.assertEqual(p._smtp_settings(), SMTP_PRESETS["qq"])
@@ -349,10 +394,13 @@ class TestSendSync(unittest.TestCase):
 
 # ==================== 指令入口 ====================
 
+
 class TestCommand(unittest.TestCase):
     def test_non_admin_rejected(self):
         p = make_plugin()
-        result = asyncio.run(p.cmd_mail(FakeEvent("/邮件 a@b.com | 主题 | 正文", is_admin=False)))
+        result = asyncio.run(
+            p.cmd_mail(FakeEvent("/邮件 a@b.com | 主题 | 正文", is_admin=False))
+        )
         self.assertIn("仅管理员", reply_text(result))
 
     def test_help(self):
@@ -388,7 +436,9 @@ class TestCommand(unittest.TestCase):
             return []
 
         p._send_sync = fake_send
-        result = asyncio.run(p.cmd_mail(FakeEvent("/邮件 a@b.com,b@c.com | 周报 | 本周数据")))
+        result = asyncio.run(
+            p.cmd_mail(FakeEvent("/邮件 a@b.com,b@c.com | 周报 | 本周数据"))
+        )
         text = reply_text(result)
         self.assertIn("已发送到", text)
         self.assertIn("a@b.com", text)
@@ -399,9 +449,11 @@ class TestCommand(unittest.TestCase):
     def test_success_with_invalid_attachment_warned(self):
         p = make_plugin()
         p._send_sync = lambda msg, max_mb: []
-        result = asyncio.run(p.cmd_mail(
-            FakeEvent("/邮件 a@b.com | 主题 | 正文 --附件=/no/such/file.zip")
-        ))
+        result = asyncio.run(
+            p.cmd_mail(
+                FakeEvent("/邮件 a@b.com | 主题 | 正文 --附件=/no/such/file.zip")
+            )
+        )
         text = reply_text(result)
         self.assertIn("已发送到", text)
         self.assertIn("附件无效已忽略", text)
@@ -410,7 +462,9 @@ class TestCommand(unittest.TestCase):
         p = make_plugin(body_max_chars=100)
         long_body = "哈" * 300
         p._send_sync = lambda msg, max_mb: []
-        result = asyncio.run(p.cmd_mail(FakeEvent(f"/邮件 a@b.com | 主题 | {long_body}")))
+        result = asyncio.run(
+            p.cmd_mail(FakeEvent(f"/邮件 a@b.com | 主题 | {long_body}"))
+        )
         text = reply_text(result)
         self.assertIn("已截取前 100 字", text)
 
@@ -435,27 +489,26 @@ class TestCommand(unittest.TestCase):
 
 # ==================== AI 工具（send_mail） ====================
 
+
 class TestAiTool(unittest.TestCase):
     def test_non_admin_rejected(self):
         p = make_plugin()
-        result = asyncio.run(p.ai_send_mail(
-            FakeEvent(is_admin=False), "a@b.com", "主题", "正文"
-        ))
+        result = asyncio.run(
+            p.ai_send_mail(FakeEvent(is_admin=False), "a@b.com", "主题", "正文")
+        )
         self.assertIn("仅管理员", result)
 
     def test_invalid_recipients(self):
         p = make_plugin()
-        result = asyncio.run(p.ai_send_mail(
-            FakeEvent(), "不是邮箱", "主题", "正文"
-        ))
+        result = asyncio.run(p.ai_send_mail(FakeEvent(), "不是邮箱", "主题", "正文"))
         self.assertIn("收件人无效", result)
 
     def test_success_smtp_channel(self):
         p = make_plugin()
         p._send_sync = lambda msg, max_mb: []
-        result = asyncio.run(p.ai_send_mail(
-            FakeEvent(), "a@b.com,c@d.com", "周报", "本周数据"
-        ))
+        result = asyncio.run(
+            p.ai_send_mail(FakeEvent(), "a@b.com,c@d.com", "周报", "本周数据")
+        )
         self.assertIn("已发送到", result)
         self.assertIn("a@b.com", result)
         self.assertEqual(len(p._history), 1)
@@ -465,33 +518,39 @@ class TestAiTool(unittest.TestCase):
     def test_success_agently_channel(self):
         p = make_plugin(send_channel="agently")
         p._send_agently_sync = lambda *args: []
-        result = asyncio.run(p.ai_send_mail(
-            FakeEvent(), "a@b.com", "主题", "正文"
-        ))
+        result = asyncio.run(p.ai_send_mail(FakeEvent(), "a@b.com", "主题", "正文"))
         self.assertIn("已发送到", result)
         self.assertEqual(p._history[0]["channel"], "agently")
 
     def test_attachments_parsed(self):
         p = make_plugin()
         p._send_sync = lambda msg, max_mb: []
-        result = asyncio.run(p.ai_send_mail(
-            FakeEvent(), "a@b.com", "主题", "正文",
-            attachments="https://x.com/a.pdf, https://y.com/b.png",
-        ))
+        result = asyncio.run(
+            p.ai_send_mail(
+                FakeEvent(),
+                "a@b.com",
+                "主题",
+                "正文",
+                attachments="https://x.com/a.pdf, https://y.com/b.png",
+            )
+        )
         self.assertIn("已发送到", result)
-        self.assertEqual(p._history[0]["attachments"], ["https://x.com/a.pdf", "https://y.com/b.png"])
+        self.assertEqual(
+            p._history[0]["attachments"], ["https://x.com/a.pdf", "https://y.com/b.png"]
+        )
 
     def test_empty_attachments_ok(self):
         p = make_plugin()
         p._send_sync = lambda msg, max_mb: []
-        result = asyncio.run(p.ai_send_mail(
-            FakeEvent(), "a@b.com", "主题", "正文", attachments="  "
-        ))
+        result = asyncio.run(
+            p.ai_send_mail(FakeEvent(), "a@b.com", "主题", "正文", attachments="  ")
+        )
         self.assertIn("已发送到", result)
         self.assertEqual(p._history[0]["attachments"], [])
 
 
 # ==================== AI 工具（read_mail） ====================
+
 
 def fake_list_resp():
     return {
@@ -506,7 +565,7 @@ def fake_list_resp():
                     "snippet": "这是摘要内容",
                 }
             ]
-        }
+        },
     }
 
 
@@ -532,7 +591,9 @@ class TestAiReadMail(unittest.TestCase):
     def test_list_success(self):
         p = make_plugin()
         calls = []
-        p._agently_cli_run = lambda args, timeout=60: (calls.append(args) or fake_list_resp())
+        p._agently_cli_run = lambda args, timeout=60: (
+            calls.append(args) or fake_list_resp()
+        )
         result = asyncio.run(p.ai_read_mail(FakeEvent(), limit=3))
         self.assertIn("季度报告", result)
         self.assertIn("boss@example.com", result)
@@ -541,7 +602,9 @@ class TestAiReadMail(unittest.TestCase):
     def test_search_with_query(self):
         p = make_plugin()
         calls = []
-        p._agently_cli_run = lambda args, timeout=60: (calls.append(args) or fake_list_resp())
+        p._agently_cli_run = lambda args, timeout=60: (
+            calls.append(args) or fake_list_resp()
+        )
         result = asyncio.run(p.ai_read_mail(FakeEvent(), query="报告"))
         self.assertIn("季度报告", result)
         self.assertEqual(calls[0][:4], ["message", "+search", "--q", "报告"])
@@ -590,6 +653,7 @@ class TestAiReadMail(unittest.TestCase):
 
 # ==================== Agent Mail CLI 通道 ====================
 
+
 class FakeProc:
     def __init__(self, returncode=0, stdout="", stderr=""):
         self.returncode = returncode
@@ -608,11 +672,19 @@ class TestAgentlySend(unittest.TestCase):
             calls["cwd"] = kwargs.get("cwd")
             return FakeProc(0, json.dumps({"ok": True, "data": {}}))
 
-        with mock.patch("astrbot_plugin_sendmail.main.subprocess.run", fake_run), \
-             mock.patch("astrbot_plugin_sendmail.main.httpx.Client",
-                        lambda **k: FakeClient(b"PDFBYTES")):
+        with (
+            mock.patch("astrbot_plugin_sendmail.main.subprocess.run", fake_run),
+            mock.patch(
+                "astrbot_plugin_sendmail.main.httpx.Client",
+                lambda **k: FakeClient(b"PDFBYTES"),
+            ),
+        ):
             failed = p._send_agently_sync(
-                ["a@b.com", "c@d.com"], "主题", "你好", [("url", "https://x.com/r.pdf")], 10
+                ["a@b.com", "c@d.com"],
+                "主题",
+                "你好",
+                [("url", "https://x.com/r.pdf")],
+                10,
             )
         self.assertEqual(failed, [])
         cmd = calls["cmd"]
@@ -643,7 +715,9 @@ class TestAgentlySend(unittest.TestCase):
             path = f.name
         try:
             with mock.patch("astrbot_plugin_sendmail.main.subprocess.run", fake_run):
-                failed = p._send_agently_sync(["a@b.com"], "主题", "正文", [("file", path)], 10)
+                failed = p._send_agently_sync(
+                    ["a@b.com"], "主题", "正文", [("file", path)], 10
+                )
         finally:
             os.unlink(path)
         self.assertEqual(failed, [])
@@ -679,18 +753,28 @@ class TestAgentlySend(unittest.TestCase):
 
     def test_send_cli_error_reported(self):
         p = make_plugin(send_channel="agently")
-        with mock.patch("astrbot_plugin_sendmail.main.subprocess.run",
-                        lambda *a, **k: FakeProc(1, "", "认证失败")):
-            with self.assertRaises(RuntimeError) as ctx:
-                p._send_agently_sync(["a@b.com"], "主题", "正文", [], 10)
+        with (
+            mock.patch(
+                "astrbot_plugin_sendmail.main.subprocess.run",
+                lambda *a, **k: FakeProc(1, "", "认证失败"),
+            ),
+            self.assertRaises(RuntimeError) as ctx,
+        ):
+            p._send_agently_sync(["a@b.com"], "主题", "正文", [], 10)
         self.assertIn("认证失败", str(ctx.exception))
 
     def test_send_not_ok_json(self):
         p = make_plugin(send_channel="agently")
-        with mock.patch("astrbot_plugin_sendmail.main.subprocess.run",
-                        lambda *a, **k: FakeProc(0, json.dumps({"ok": False, "message": "quota exceeded"}))):
-            with self.assertRaises(RuntimeError) as ctx:
-                p._send_agently_sync(["a@b.com"], "主题", "正文", [], 10)
+        with (
+            mock.patch(
+                "astrbot_plugin_sendmail.main.subprocess.run",
+                lambda *a, **k: FakeProc(
+                    0, json.dumps({"ok": False, "message": "quota exceeded"})
+                ),
+            ),
+            self.assertRaises(RuntimeError) as ctx,
+        ):
+            p._send_agently_sync(["a@b.com"], "主题", "正文", [], 10)
         self.assertIn("quota exceeded", str(ctx.exception))
 
     def test_send_cli_missing(self):
@@ -712,9 +796,13 @@ class TestAgentlySend(unittest.TestCase):
             calls.append(cmd)
             return FakeProc(0, '{"ok": true}')
 
-        with mock.patch("astrbot_plugin_sendmail.main.subprocess.run", fake_run), \
-             mock.patch("astrbot_plugin_sendmail.main.httpx.Client",
-                        lambda **k: FakeClient(b"", raise_on={"https://x.com/bad.pdf"})):
+        with (
+            mock.patch("astrbot_plugin_sendmail.main.subprocess.run", fake_run),
+            mock.patch(
+                "astrbot_plugin_sendmail.main.httpx.Client",
+                lambda **k: FakeClient(b"", raise_on={"https://x.com/bad.pdf"}),
+            ),
+        ):
             failed = p._send_agently_sync(
                 ["a@b.com"], "主题", "正文", [("url", "https://x.com/bad.pdf")], 10
             )
@@ -730,9 +818,13 @@ class TestAgentlySend(unittest.TestCase):
             calls.append(cmd)
             return FakeProc(0, '{"ok": true}')
 
-        with mock.patch("astrbot_plugin_sendmail.main.subprocess.run", fake_run), \
-             mock.patch("astrbot_plugin_sendmail.main.httpx.Client",
-                        lambda **k: FakeClient(b"X" * (2 * 1024 * 1024))):
+        with (
+            mock.patch("astrbot_plugin_sendmail.main.subprocess.run", fake_run),
+            mock.patch(
+                "astrbot_plugin_sendmail.main.httpx.Client",
+                lambda **k: FakeClient(b"X" * (2 * 1024 * 1024)),
+            ),
+        ):
             failed = p._send_agently_sync(
                 ["a@b.com"], "主题", "正文", [("url", "https://x.com/big.pdf")], 1
             )
@@ -828,9 +920,13 @@ MAIL_ITEMS = [
 
 def make_watcher_plugin(**overrides):
     """构造带临时 seen 文件与 fake context 的插件"""
-    cfg = {"auto_summary_enabled": True, "auto_summary_interval": 30,
-           "auto_summary_targets": "云晓:GroupMessage:1", "auto_summary_llm": True,
-           "auto_summary_max_mails": 5}
+    cfg = {
+        "auto_summary_enabled": True,
+        "auto_summary_interval": 30,
+        "auto_summary_targets": "云晓:GroupMessage:1",
+        "auto_summary_llm": True,
+        "auto_summary_max_mails": 5,
+    }
     cfg.update(overrides)
     p = make_plugin(**cfg)
     p._seen_path = os.path.join(tempfile.mkdtemp(prefix="seen_"), "seen.json")
@@ -842,7 +938,9 @@ class TestAutoSummary(unittest.TestCase):
     def test_parse_targets(self):
         p = make_plugin()
         self.assertEqual(
-            p._parse_targets(" 云晓:GroupMessage:1, 凌阳:GroupMessage:2;云晓:GroupMessage:1"),
+            p._parse_targets(
+                " 云晓:GroupMessage:1, 凌阳:GroupMessage:2;云晓:GroupMessage:1"
+            ),
             ["云晓:GroupMessage:1", "凌阳:GroupMessage:2"],
         )
         self.assertEqual(p._parse_targets("  ,,  "), [])
@@ -856,7 +954,10 @@ class TestAutoSummary(unittest.TestCase):
 
     def test_first_run_baseline_only(self):
         p = make_watcher_plugin()
-        p._agently_cli_run = lambda args, timeout=60: {"ok": True, "data": {"data": MAIL_ITEMS}}
+        p._agently_cli_run = lambda args, timeout=60: {
+            "ok": True,
+            "data": {"data": MAIL_ITEMS},
+        }
         asyncio.run(p._check_new_mails())
         self.assertEqual(p.context.sent, [])  # 首次不推送
         with open(p._seen_path, encoding="utf-8") as f:
@@ -865,7 +966,10 @@ class TestAutoSummary(unittest.TestCase):
 
     def test_new_mail_pushed(self):
         p = make_watcher_plugin()
-        p._agently_cli_run = lambda args, timeout=60: {"ok": True, "data": {"data": MAIL_ITEMS}}
+        p._agently_cli_run = lambda args, timeout=60: {
+            "ok": True,
+            "data": {"data": MAIL_ITEMS},
+        }
         p.context.provider = FakeProvider()
         # 预置基线：只有旧邮件
         p._save_seen_ids({"msg_old1"})
@@ -883,14 +987,20 @@ class TestAutoSummary(unittest.TestCase):
 
     def test_no_new_mail_silent(self):
         p = make_watcher_plugin()
-        p._agently_cli_run = lambda args, timeout=60: {"ok": True, "data": {"data": MAIL_ITEMS}}
+        p._agently_cli_run = lambda args, timeout=60: {
+            "ok": True,
+            "data": {"data": MAIL_ITEMS},
+        }
         p._save_seen_ids({"msg_old1", "msg_new1"})
         asyncio.run(p._check_new_mails())
         self.assertEqual(p.context.sent, [])
 
     def test_llm_failure_falls_back_to_detail(self):
         p = make_watcher_plugin()
-        p._agently_cli_run = lambda args, timeout=60: {"ok": True, "data": {"data": MAIL_ITEMS}}
+        p._agently_cli_run = lambda args, timeout=60: {
+            "ok": True,
+            "data": {"data": MAIL_ITEMS},
+        }
         p._save_seen_ids({"msg_old1"})
         p.context.provider = FakeProvider(err=True)
         asyncio.run(p._check_new_mails())
@@ -900,7 +1010,10 @@ class TestAutoSummary(unittest.TestCase):
 
     def test_llm_disabled(self):
         p = make_watcher_plugin(auto_summary_llm=False)
-        p._agently_cli_run = lambda args, timeout=60: {"ok": True, "data": {"data": MAIL_ITEMS}}
+        p._agently_cli_run = lambda args, timeout=60: {
+            "ok": True,
+            "data": {"data": MAIL_ITEMS},
+        }
         p._save_seen_ids({"msg_old1"})
         asyncio.run(p._check_new_mails())
         _, text = p.context.sent[0]
@@ -908,7 +1021,10 @@ class TestAutoSummary(unittest.TestCase):
 
     def test_llm_called_with_detail(self):
         p = make_watcher_plugin()
-        p._agently_cli_run = lambda args, timeout=60: {"ok": True, "data": {"data": MAIL_ITEMS}}
+        p._agently_cli_run = lambda args, timeout=60: {
+            "ok": True,
+            "data": {"data": MAIL_ITEMS},
+        }
         p._save_seen_ids({"msg_old1"})
         seen_prompts = []
 
@@ -924,13 +1040,20 @@ class TestAutoSummary(unittest.TestCase):
 
     def test_max_mails_limit(self):
         many = MAIL_ITEMS + [
-            {"message_id": f"msg_new{i}", "subject": f"新邮件{i}",
-             "from": {"email": "x@y.com"}, "created_at": "2026-08-15T11:00:00Z",
-             "snippet": "摘要"}
+            {
+                "message_id": f"msg_new{i}",
+                "subject": f"新邮件{i}",
+                "from": {"email": "x@y.com"},
+                "created_at": "2026-08-15T11:00:00Z",
+                "snippet": "摘要",
+            }
             for i in range(2, 7)
         ]
         p = make_watcher_plugin(auto_summary_max_mails=3)
-        p._agently_cli_run = lambda args, timeout=60: {"ok": True, "data": {"data": many}}
+        p._agently_cli_run = lambda args, timeout=60: {
+            "ok": True,
+            "data": {"data": many},
+        }
         p._save_seen_ids({"msg_old1"})
         asyncio.run(p._check_new_mails())
         self.assertEqual(len(p.context.sent), 1)
@@ -951,10 +1074,17 @@ class TestAutoSummary(unittest.TestCase):
 
 # ==================== 转发规则匹配 ====================
 
+
 def make_rule(**kw):
     """构造规则字典（默认启用、无条件）"""
-    base = {"id": "r1", "from_contains": "", "subject_contains": "",
-            "folder": "", "action_to": "fwd@example.com", "enabled": True}
+    base = {
+        "id": "r1",
+        "from_contains": "",
+        "subject_contains": "",
+        "folder": "",
+        "action_to": "fwd@example.com",
+        "enabled": True,
+    }
     base.update(kw)
     return base
 
@@ -965,7 +1095,10 @@ class TestRuleMatching(unittest.TestCase):
 
     def test_from_contains_match(self):
         rule = make_rule(from_contains="boss@")
-        mail = {"subject": "周报", "from": {"email": "boss@example.com", "name": "Boss"}}
+        mail = {
+            "subject": "周报",
+            "from": {"email": "boss@example.com", "name": "Boss"},
+        }
         self.assertTrue(self.p._rule_matches(rule, mail))
 
     def test_from_contains_no_match(self):
@@ -1012,10 +1145,13 @@ class TestRuleMatching(unittest.TestCase):
 
 # ==================== 转发规则持久化（独立 JSON 原子写） ====================
 
+
 class TestRulePersistence(unittest.TestCase):
     def setUp(self):
         self.p = make_plugin()
-        self.p._rules_path = os.path.join(tempfile.mkdtemp(prefix="rules_"), "forward_rules.json")
+        self.p._rules_path = os.path.join(
+            tempfile.mkdtemp(prefix="rules_"), "forward_rules.json"
+        )
         self.p._rules = self.p._load_rules()
 
     def test_add_and_persist_atomic(self):
@@ -1065,7 +1201,11 @@ class TestRulePersistence(unittest.TestCase):
         self.assertEqual(self.p._load_rules(), [])
 
     def test_rule_commands_via_cmd_mail(self):
-        result = asyncio.run(self.p.cmd_mail(FakeEvent("/邮件 rule add 发件人=boss@ 转发=backup@example.com")))
+        result = asyncio.run(
+            self.p.cmd_mail(
+                FakeEvent("/邮件 rule add 发件人=boss@ 转发=backup@example.com")
+            )
+        )
         self.assertIn("已添加", reply_text(result))
         self.assertEqual(len(self.p._rules), 1)
         result = asyncio.run(self.p.cmd_mail(FakeEvent("/邮件 rule list")))
@@ -1080,14 +1220,17 @@ class TestRulePersistence(unittest.TestCase):
 
 # ==================== 转发流程 ====================
 
+
 class TestForwardFlow(unittest.TestCase):
     def test_build_forward_body(self):
-        body = SendMailPlugin._build_forward_body({
-            "subject": "季度报告",
-            "from": {"email": "boss@example.com", "name": "Boss"},
-            "created_at": "2026-08-15T10:00:00Z",
-            "snippet": "这是摘要内容",
-        })
+        body = SendMailPlugin._build_forward_body(
+            {
+                "subject": "季度报告",
+                "from": {"email": "boss@example.com", "name": "Boss"},
+                "created_at": "2026-08-15T10:00:00Z",
+                "snippet": "这是摘要内容",
+            }
+        )
         self.assertIn("boss@example.com", body)
         self.assertIn("季度报告", body)
         self.assertIn("2026-08-15 10:00", body)
@@ -1095,7 +1238,10 @@ class TestForwardFlow(unittest.TestCase):
 
     def test_forward_in_check_new_mails(self):
         p = make_watcher_plugin()
-        p._agently_cli_run = lambda args, timeout=60: {"ok": True, "data": {"data": MAIL_ITEMS}}
+        p._agently_cli_run = lambda args, timeout=60: {
+            "ok": True,
+            "data": {"data": MAIL_ITEMS},
+        }
         p._save_seen_ids({"msg_old1"})
         p._rules = [make_rule(subject_contains="新邮件")]
         fwd = []
@@ -1107,7 +1253,10 @@ class TestForwardFlow(unittest.TestCase):
 
     def test_no_match_keeps_original_flow(self):
         p = make_watcher_plugin()
-        p._agently_cli_run = lambda args, timeout=60: {"ok": True, "data": {"data": MAIL_ITEMS}}
+        p._agently_cli_run = lambda args, timeout=60: {
+            "ok": True,
+            "data": {"data": MAIL_ITEMS},
+        }
         p._save_seen_ids({"msg_old1"})
         p._rules = [make_rule(from_contains="不匹配的")]
         fwd = []
@@ -1118,7 +1267,10 @@ class TestForwardFlow(unittest.TestCase):
 
     def test_forward_failure_does_not_crash(self):
         p = make_watcher_plugin()
-        p._agently_cli_run = lambda args, timeout=60: {"ok": True, "data": {"data": MAIL_ITEMS}}
+        p._agently_cli_run = lambda args, timeout=60: {
+            "ok": True,
+            "data": {"data": MAIL_ITEMS},
+        }
         p._save_seen_ids({"msg_old1"})
         p._rules = [make_rule(subject_contains="新邮件")]
 
@@ -1132,6 +1284,7 @@ class TestForwardFlow(unittest.TestCase):
 
 # ==================== 定时摘要调度 ====================
 
+
 class TestSummarySchedule(unittest.TestCase):
     def setUp(self):
         self.p = make_plugin()
@@ -1139,17 +1292,23 @@ class TestSummarySchedule(unittest.TestCase):
     def test_daily_next_today(self):
         # 08:00 未到 09:00 -> 当天 09:00
         now = datetime.datetime(2026, 8, 17, 8, 0)
-        self.assertEqual(self.p._next_summary_at(now), datetime.datetime(2026, 8, 17, 9, 0))
+        self.assertEqual(
+            self.p._next_summary_at(now), datetime.datetime(2026, 8, 17, 9, 0)
+        )
 
     def test_daily_next_tomorrow(self):
         # 10:00 已过 09:00 -> 明天 09:00
         now = datetime.datetime(2026, 8, 17, 10, 0)
-        self.assertEqual(self.p._next_summary_at(now), datetime.datetime(2026, 8, 18, 9, 0))
+        self.assertEqual(
+            self.p._next_summary_at(now), datetime.datetime(2026, 8, 18, 9, 0)
+        )
 
     def test_daily_custom_time(self):
         p = make_plugin(summary_schedule_time="14:30")
         now = datetime.datetime(2026, 8, 17, 13, 0)
-        self.assertEqual(p._next_summary_at(now), datetime.datetime(2026, 8, 17, 14, 30))
+        self.assertEqual(
+            p._next_summary_at(now), datetime.datetime(2026, 8, 17, 14, 30)
+        )
 
     def test_weekly_same_day(self):
         # 2026-08-17 是周一，配置周一 09:00，08:00 未到点 -> 当天
@@ -1177,10 +1336,14 @@ class TestSummarySchedule(unittest.TestCase):
 
 # ==================== 定时摘要推送（复用 seen 去重） ====================
 
+
 class TestScheduledSummaryPush(unittest.TestCase):
     def test_push_new_and_mark_seen(self):
         p = make_watcher_plugin(summary_targets="云晓:GroupMessage:1")
-        p._agently_cli_run = lambda args, timeout=60: {"ok": True, "data": {"data": MAIL_ITEMS}}
+        p._agently_cli_run = lambda args, timeout=60: {
+            "ok": True,
+            "data": {"data": MAIL_ITEMS},
+        }
         p._save_seen_ids({"msg_old1"})
         text = asyncio.run(p._run_scheduled_summary(manual=True))
         self.assertIn("已将 1 封新邮件摘要推送到 1 个会话", text)
@@ -1191,7 +1354,10 @@ class TestScheduledSummaryPush(unittest.TestCase):
 
     def test_no_new_mail_no_push(self):
         p = make_watcher_plugin(summary_targets="云晓:GroupMessage:1")
-        p._agently_cli_run = lambda args, timeout=60: {"ok": True, "data": {"data": MAIL_ITEMS}}
+        p._agently_cli_run = lambda args, timeout=60: {
+            "ok": True,
+            "data": {"data": MAIL_ITEMS},
+        }
         p._save_seen_ids({"msg_old1", "msg_new1"})
         text = asyncio.run(p._run_scheduled_summary(manual=True))
         self.assertIn("没有新邮件", text)
@@ -1204,7 +1370,10 @@ class TestScheduledSummaryPush(unittest.TestCase):
 
     def test_invalid_targets_filtered(self):
         p = make_watcher_plugin(summary_targets="不是合法目标")
-        p._agently_cli_run = lambda args, timeout=60: {"ok": True, "data": {"data": MAIL_ITEMS}}
+        p._agently_cli_run = lambda args, timeout=60: {
+            "ok": True,
+            "data": {"data": MAIL_ITEMS},
+        }
         p._save_seen_ids({"msg_old1"})
         text = asyncio.run(p._run_scheduled_summary(manual=True))
         self.assertIn("summary_targets", text)
@@ -1212,7 +1381,10 @@ class TestScheduledSummaryPush(unittest.TestCase):
 
     def test_first_run_baseline_only(self):
         p = make_watcher_plugin(summary_targets="云晓:GroupMessage:1")
-        p._agently_cli_run = lambda args, timeout=60: {"ok": True, "data": {"data": MAIL_ITEMS}}
+        p._agently_cli_run = lambda args, timeout=60: {
+            "ok": True,
+            "data": {"data": MAIL_ITEMS},
+        }
         text = asyncio.run(p._run_scheduled_summary(manual=True))
         self.assertIn("没有新邮件", text)  # 基线不推送
         self.assertEqual(p.context.sent, [])
@@ -1221,7 +1393,10 @@ class TestScheduledSummaryPush(unittest.TestCase):
 
     def test_manual_summary_command(self):
         p = make_watcher_plugin(summary_targets="云晓:GroupMessage:1")
-        p._agently_cli_run = lambda args, timeout=60: {"ok": True, "data": {"data": MAIL_ITEMS}}
+        p._agently_cli_run = lambda args, timeout=60: {
+            "ok": True,
+            "data": {"data": MAIL_ITEMS},
+        }
         p._save_seen_ids({"msg_old1"})
         p.context.provider = FakeProvider()
         result = asyncio.run(p.cmd_mail(FakeEvent("/邮件 summary now")))
@@ -1235,6 +1410,7 @@ class TestScheduledSummaryPush(unittest.TestCase):
 
 # ==================== 模板渲染 ====================
 
+
 class TestTemplateRender(unittest.TestCase):
     def test_builtin_at_least_five(self):
         self.assertGreaterEqual(len(MAIL_TEMPLATES), 5)
@@ -1243,10 +1419,17 @@ class TestTemplateRender(unittest.TestCase):
 
     def test_render_success(self):
         tpl = MAIL_TEMPLATES["请假申请"]
-        subject, body = render_template(tpl, {
-            "名字": "张三", "领导称呼": "王经理", "原因": "家中有事",
-            "天数": "1", "日期": "2026-08-18", "同事": "李四",
-        })
+        subject, body = render_template(
+            tpl,
+            {
+                "名字": "张三",
+                "领导称呼": "王经理",
+                "原因": "家中有事",
+                "天数": "1",
+                "日期": "2026-08-18",
+                "同事": "李四",
+            },
+        )
         self.assertIn("请假申请 - 张三 - 2026-08-18", subject)
         self.assertIn("尊敬的王经理", body)
         self.assertIn("张三", body)
@@ -1261,28 +1444,43 @@ class TestTemplateRender(unittest.TestCase):
 
     def test_only_whitelisted_placeholders_replaced(self):
         # 白名单外的 {占位符} 原样保留，不被替换
-        out = render_text("你好 {名字} {不存在的}", ["名字"], {"名字": "张三", "不存在的": "x"})
+        out = render_text(
+            "你好 {名字} {不存在的}", ["名字"], {"名字": "张三", "不存在的": "x"}
+        )
         self.assertEqual(out, "你好 张三 {不存在的}")
 
     def test_format_injection_safe(self):
         # 恶意值尝试访问对象属性：str.replace 仅作字面量处理，不会求值
         tpl = MAIL_TEMPLATES["感谢信"]
-        subject, body = render_template(tpl, {
-            "名字": "{0.__class__}", "事件": "x", "感谢内容": "y",
-            "署名": "z", "日期": "d",
-        })
+        subject, body = render_template(
+            tpl,
+            {
+                "名字": "{0.__class__}",
+                "事件": "x",
+                "感谢内容": "y",
+                "署名": "z",
+                "日期": "d",
+            },
+        )
         self.assertIn("{0.__class__}", subject)  # 原样保留，未发生属性访问
         self.assertIn("{0.__class__}", body)
 
     def test_unknown_keys_ignored(self):
         tpl = MAIL_TEMPLATES["生日祝福"]
-        subject, body = render_template(tpl, {
-            "名字": "小红", "祝愿": "好", "署名": "我", "__class__": "注入",
-        })
+        subject, body = render_template(
+            tpl,
+            {
+                "名字": "小红",
+                "祝愿": "好",
+                "署名": "我",
+                "__class__": "注入",
+            },
+        )
         self.assertNotIn("注入", subject + body)
 
 
 # ==================== 模板命令 ====================
+
 
 class TestTemplateCommand(unittest.TestCase):
     def test_template_list(self):
@@ -1308,9 +1506,13 @@ class TestTemplateCommand(unittest.TestCase):
             return []
 
         p._send_sync = fake_send
-        result = asyncio.run(p.cmd_mail(FakeEvent(
-            "/邮件 send 生日祝福 a@b.com 名字=小红 祝愿=万事如意 署名=小李"
-        )))
+        result = asyncio.run(
+            p.cmd_mail(
+                FakeEvent(
+                    "/邮件 send 生日祝福 a@b.com 名字=小红 祝愿=万事如意 署名=小李"
+                )
+            )
+        )
         text = reply_text(result)
         self.assertIn("已发送到", text)
         self.assertIn("生日快乐，小红！", sent["subject"])
@@ -1319,18 +1521,24 @@ class TestTemplateCommand(unittest.TestCase):
 
     def test_send_template_unknown_template(self):
         p = make_plugin()
-        result = asyncio.run(p.cmd_mail(FakeEvent("/邮件 send 不存在的模板 a@b.com 名字=x")))
+        result = asyncio.run(
+            p.cmd_mail(FakeEvent("/邮件 send 不存在的模板 a@b.com 名字=x"))
+        )
         self.assertIn("不存在", reply_text(result))
 
     def test_send_template_invalid_recipient(self):
         p = make_plugin()
-        result = asyncio.run(p.cmd_mail(FakeEvent("/邮件 send 生日祝福 不是邮箱 名字=x 祝愿=y 署名=z")))
+        result = asyncio.run(
+            p.cmd_mail(FakeEvent("/邮件 send 生日祝福 不是邮箱 名字=x 祝愿=y 署名=z"))
+        )
         self.assertIn("收件人无效", reply_text(result))
 
     def test_send_template_missing_placeholder(self):
         p = make_plugin()
         p._send_sync = lambda msg, max_mb: []
-        result = asyncio.run(p.cmd_mail(FakeEvent("/邮件 send 生日祝福 a@b.com 名字=小红")))
+        result = asyncio.run(
+            p.cmd_mail(FakeEvent("/邮件 send 生日祝福 a@b.com 名字=小红"))
+        )
         text = reply_text(result)
         self.assertIn("缺少模板占位符", text)
         self.assertIn("祝愿", text)
@@ -1343,9 +1551,11 @@ class TestTemplateCommand(unittest.TestCase):
             raise RuntimeError("smtp 认证失败")
 
         p._send_sync = boom
-        result = asyncio.run(p.cmd_mail(FakeEvent(
-            "/邮件 send 生日祝福 a@b.com 名字=小红 祝愿=好 署名=我"
-        )))
+        result = asyncio.run(
+            p.cmd_mail(
+                FakeEvent("/邮件 send 生日祝福 a@b.com 名字=小红 祝愿=好 署名=我")
+            )
+        )
         self.assertIn("发送失败", reply_text(result))
 
     def test_send_template_no_args_shows_help(self):
