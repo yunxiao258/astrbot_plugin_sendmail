@@ -35,7 +35,7 @@ from astrbot.api import AstrBotConfig, llm_tool, logger
 from astrbot.api.all import MessageChain
 from astrbot.api.event import filter, AstrMessageEvent
 from astrbot.api.message_components import Plain
-from astrbot.api.star import Context, Star
+from astrbot.api.star import Context, Star, StarTools
 
 # 内置邮件模板（模板快捷发送）。AstrBot 以 data.plugins.xxx.main 包路径加载插件，
 # 故优先相对导入；测试等场景兜底为顶层导入
@@ -55,7 +55,7 @@ try:
 except ImportError:
     from hub_bridge import HUB_PROTOCOL_VERSION, emit_hub_event
 
-PLUGIN_VERSION = "1.5.1"
+PLUGIN_VERSION = "1.6.0"
 
 # 邮件服务商预设：provider -> (host, port, ssl)
 SMTP_PRESETS = {
@@ -156,12 +156,29 @@ class SendMailPlugin(Star):
         self._last_send_at: float = 0.0
         self._send_lock = False
         self._history: list[dict] = []
-        # 插件数据目录（plugin_data/astrbot_plugin_sendmail/）
-        self._data_dir = os.path.join(
+        # 插件数据目录：优先使用 AstrBot 官方 StarTools.get_data_dir()
+        try:
+            self._data_dir = os.path.abspath(str(StarTools.get_data_dir(PLUGIN_NAME)))
+        except Exception:
+            self._data_dir = os.path.join(
+                os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                "plugin_data",
+                PLUGIN_NAME,
+            )
+        os.makedirs(self._data_dir, exist_ok=True)
+        _legacy_dir = os.path.join(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
             "plugin_data",
             PLUGIN_NAME,
         )
+        if os.path.isdir(_legacy_dir) and os.path.abspath(_legacy_dir) != self._data_dir:
+            try:
+                for _fn in os.listdir(_legacy_dir):
+                    _sp, _dp = os.path.join(_legacy_dir, _fn), os.path.join(self._data_dir, _fn)
+                    if os.path.isfile(_sp) and not os.path.exists(_dp):
+                        shutil.copy2(_sp, _dp)
+            except Exception:
+                pass
         self._history_path = os.path.join(self._data_dir, "send_log.json")
         self._seen_path = os.path.join(self._data_dir, "seen_mail_ids.json")
         self._rules_path = os.path.join(self._data_dir, "forward_rules.json")

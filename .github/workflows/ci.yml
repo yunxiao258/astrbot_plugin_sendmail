@@ -98,6 +98,11 @@ jobs:
                       self.url = url
                       self.__dict__.update(kw)
                   @classmethod
+                  def fromURL(cls, url):
+                      if not str(url).startswith(("http://", "https://")):
+                          raise ValueError(f"invalid url: {url}")
+                      return cls(url=url)
+                  @classmethod
                   def fromFileSystem(cls, path):
                       return cls(file=path)
                   @classmethod
@@ -153,6 +158,8 @@ jobs:
                       return self
                   def get_plain_text(self):
                       return "".join(getattr(c, "text", "") for c in self.chain)
+                  def __str__(self):
+                      return self.get_plain_text()
               class MessageEventResult(MessageChain): pass
           ''')
 
@@ -207,10 +214,18 @@ jobs:
                   return os.path.join(tempfile.gettempdir(), "astrbot_ci_data")
           ''')
           w("api/star.py", '''
+              import pathlib, tempfile
               class Context: pass
               class Star:
                   def __init__(self, context=None, *a, **kw):
                       self.context = context
+              class StarTools:
+                  @classmethod
+                  def get_data_dir(cls, plugin_name=None):
+                      base = pathlib.Path(tempfile.gettempdir()) / "astrbot_ci_data" / "plugin_data"
+                      p = base / (plugin_name or "default_plugin")
+                      p.mkdir(parents=True, exist_ok=True)
+                      return p
               def register(*a, **kw):
                   return lambda cls: cls
           ''')
