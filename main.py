@@ -53,7 +53,7 @@ try:
 except ImportError:
     from hub_bridge import HUB_PROTOCOL_VERSION, emit_hub_event
 
-PLUGIN_VERSION = "1.6.2"
+PLUGIN_VERSION = "1.6.3"
 
 # 邮件服务商预设：provider -> (host, port, ssl)
 SMTP_PRESETS = {
@@ -934,8 +934,16 @@ class SendMailPlugin(Star):
         try:
             with open(self._seen_path, encoding="utf-8") as f:
                 data = json.load(f)
-            return set(data) if isinstance(data, list) else set()
-        except (FileNotFoundError, json.JSONDecodeError, OSError):
+            if not isinstance(data, list):
+                return set()
+            return {str(x) for x in data if isinstance(x, (str, int))}
+        except (
+            OSError,
+            UnicodeDecodeError,
+            json.JSONDecodeError,
+            TypeError,
+            ValueError,
+        ):
             return set()
 
     def _save_seen_ids(self, ids: set[str]) -> None:
@@ -1161,7 +1169,13 @@ class SendMailPlugin(Star):
                 if isinstance(rules, list)
                 else []
             )
-        except (FileNotFoundError, json.JSONDecodeError, OSError):
+        except (
+            OSError,
+            UnicodeDecodeError,
+            json.JSONDecodeError,
+            TypeError,
+            ValueError,
+        ):
             return []
 
     def _save_rules(self) -> None:
