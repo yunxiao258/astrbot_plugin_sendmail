@@ -54,7 +54,7 @@ AI 用法示例（对 AI 说）：
 
 ## 转发规则
 
-新邮件自动匹配规则，命中即用 SMTP 自动转发（发件人为配置账号，正文附原邮件文本摘要，主题带 `[转发]` 前缀）。规则持久化在 `plugin_data/astrbot_plugin_sendmail/forward_rules.json`。
+新邮件自动匹配规则，命中即用 SMTP 自动转发（发件人为配置账号，正文附原邮件文本摘要，主题带 `[转发]` 前缀）。规则持久化在 `data/plugin_data/astrbot_plugin_sendmail/forward_rules.json`。
 
 ```text
 /邮件 rule add 发件人=关键词 主题=关键词 [收件箱=inbox] 转发=目标邮箱
@@ -187,7 +187,7 @@ AI 用法示例（对 AI 说）：
 
 ## 数据存储
 
-插件数据保存在 `plugin_data/astrbot_plugin_sendmail/` 目录：
+插件数据通过 `StarTools.get_data_dir()` 保存在 `data/plugin_data/astrbot_plugin_sendmail/` 目录：
 
 | 文件 | 说明 |
 | --- | --- |

@@ -55,7 +55,7 @@ try:
 except ImportError:
     from hub_bridge import HUB_PROTOCOL_VERSION, emit_hub_event
 
-PLUGIN_VERSION = "1.6.0"
+PLUGIN_VERSION = "1.6.1"
 
 # 邮件服务商预设：provider -> (host, port, ssl)
 SMTP_PRESETS = {
@@ -108,7 +108,7 @@ RULE_HELP = (
     "  /邮件 rule list\n"
     "  /邮件 rule remove <规则ID>\n"
     "条件之间为「或」关系：任一条件命中即转发（SMTP 通道，发件人为配置账号）。\n"
-    "规则持久化在 plugin_data/astrbot_plugin_sendmail/forward_rules.json"
+    "规则持久化在 data/plugin_data/astrbot_plugin_sendmail/forward_rules.json"
 )
 
 SUMMARY_HELP = (
@@ -166,6 +166,7 @@ class SendMailPlugin(Star):
                 PLUGIN_NAME,
             )
         os.makedirs(self._data_dir, exist_ok=True)
+        # 仅只读迁移历史旧版数据至 StarTools.get_data_dir()（data/plugin_data/<plugin_name>），所有写入均严格位于标准数据目录
         _legacy_dir = os.path.join(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
             "plugin_data",
